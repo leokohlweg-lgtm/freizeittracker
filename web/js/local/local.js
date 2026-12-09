@@ -161,7 +161,7 @@ function ensureSeason(id) {
 function effectiveTariffs(f) {
   const st = DB.tariff_status;
   const base = (IDX.tariffs.get(f.id) || []).filter((t) => st[t.id] !== "rejected")
-    .map((t) => (st[t.id] === "verified" ? { ...t, status: "verified", confidence: 1 } : t));
+    .map((t) => (st[t.id] === "verified" ? { ...t, status: "verified", confidence: 1, user_verified: true } : t));
   const own = DB.user_tariffs.filter((t) => t.facility_slug === f.slug).map((t) => ({ ...t, facility_id: f.id }));
   return [...base, ...own];
 }

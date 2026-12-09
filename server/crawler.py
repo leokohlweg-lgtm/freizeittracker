@@ -159,6 +159,14 @@ def detect_ages(text):
             if a != b and 1900 < min(a, b) and max(a, b) <= dt.date.today().year:
                 r["birth_year_from"], r["birth_year_to"] = min(a, b), max(a, b)
                 return r
+    if not re.search(r"saison|winter|sommer|\d{4}\s?/\s?\d{2}(?!\d)", t):
+        # reine Jahrgangsspanne ohne Gruppenwort, z. B. Spaltenkopf "1962 – 2007"
+        m = re.search(r"(?<![\d.])((?:19|20)\d{2})\s*(?:-|–|bis)\s*((?:19|20)\d{2})(?![\d.])", t)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            if abs(a - b) >= 4 and 1900 < min(a, b) and max(a, b) <= dt.date.today().year:
+                r["birth_year_from"], r["birth_year_to"] = min(a, b), max(a, b)
+                return r
     m = re.search(r"(?:ab\s+(?:dem\s+)?|nach\s+(?:dem\s+)?)?vollendet\w*\s+(\d{1,2})\.?\s*lebensjahr", t)
     if m and "bis" not in t[max(0, m.start() - 12):m.start()]:
         r["age_min"] = int(m.group(1))
@@ -340,6 +348,18 @@ def _candidate(label, heading, ctx_prev, price, line, url, category, from_table,
     ages = detect_ages(label) or detect_ages(heading)
     if not ages and defs and group in defs:
         ages = defs[group]
+    if group_src != "label" or group == "unbekannt":
+        # Gruppe aus Jahrgängen ableiten statt aus der Umgebung (z. B. Spalten "1962 – 2007" unter "Kinder & Jugend")
+        y = dt.date.today().year
+        bf, bt = ages.get("birth_year_from"), ages.get("birth_year_to")
+        if bt and y - bt >= 64:
+            group = "senior"
+        elif bt and y - bt >= 19:
+            group = "erwachsene"
+        elif bf and y - bf <= 15:
+            group = "kind"
+        elif bf and bt and y - bt >= 16 and y - bf <= 20:
+            group = "jugend"
     day_type = "wochenende" if DAY_WE.search(full) else ("werktag" if DAY_WD.search(full) else "alle")
     season_type = "haupt" if SEASON_H.search(label + " " + heading) else ("neben" if SEASON_N.search(label + " " + heading) else "alle")
     if season_type == "alle" and season_ctx:
@@ -627,8 +647,9 @@ def merge(fid, cands):
             same = next((o for o in olds if abs(o["price"] - cand["price"]) < 0.005 and o["id"] not in matched), None)
             if same:
                 matched.add(same["id"])
-                c.execute("UPDATE tariffs SET last_confirmed_at=?, source_url=?, source_snippet=?, confidence=?, source_season=?, note=? WHERE id=?",
-                          (now, cand["source_url"], cand["source_snippet"], cand["confidence"], cand.get("source_season"), cand.get("note"), same["id"]))
+                c.execute("UPDATE tariffs SET last_confirmed_at=?, source_url=?, source_snippet=?, confidence=?, source_season=?, note=?, age_group=? WHERE id=?",
+                          (now, cand["source_url"], cand["source_snippet"], cand["confidence"], cand.get("source_season"), cand.get("note"),
+                           cand["age_group"], same["id"]))
                 continue
             new_id = _insert(c, fid, cand, now)
             changed = next((o for o in olds if o["id"] not in matched), None)

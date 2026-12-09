@@ -511,3 +511,7 @@ textarea.input { height: 84px; padding: 12px 14px; resize: vertical; }
 .inst-arrow { text-align: center; font-size: 30px; font-weight: 800; color: var(--blue); margin-top: 10px; animation: inst-bob 1.1s ease-in-out infinite; }
 @keyframes inst-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .inst-arrow { animation: none; } }
+
+/* bestätigter Preis kurz hervorheben */
+.tariffs tr.flash td { animation: tariff-flash 1.8s ease-out; }
+@keyframes tariff-flash { 0%, 30% { background: var(--green-soft); } 100% { background: transparent; } }

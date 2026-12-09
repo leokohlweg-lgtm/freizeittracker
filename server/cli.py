@@ -32,11 +32,14 @@ def main(argv):
         except Exception as e:  # Katalog trotzdem neu schreiben (letzte bestätigte Daten bleiben)
             static_export.record_job("partner_sync", "error", f"{type(e).__name__}: {e}", started)
             pr(f"Partner-Abgleich fehlgeschlagen: {e}")
+        from . import price_urls
+        price_urls.apply(progress=pr)
         started = db.now()
         res = crawler.crawl_all(progress=pr)
         msg = f"{res['ok']} mit Preisen, {res['not_found']} ohne, {res['unreachable']} nicht erreichbar, {res['changes']} Änderungen"
         static_export.record_job("price_crawl", "ok", msg, started)
         pr(msg)
+        price_urls.apply_manual(progress=pr)
         pr("Katalog geschrieben: " + static_export.export_catalog())
         return
     db.init()

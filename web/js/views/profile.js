@@ -2,7 +2,7 @@
 import { api } from "../api.js";
 import { loadCatalog, listTickets } from "../local/local.js";
 import { ticketRows, activateTicket, startNewTicket } from "./tickets.js";
-import { trackEvent, statsAvailable, statsAllowed, setStatsAllowed } from "../analytics.js";
+import { trackEvent, statsAvailable, statsAllowed, setStatsAllowed, sendFeedback, feedbackAvailable } from "../analytics.js";
 import { S, activeSeason, go, refreshUser, setTheme, invalidate } from "../state.js";
 import { openFacility, facilityRow } from "../sheets.js";
 import { canInstall, openInstallSheet } from "../install.js";
@@ -83,10 +83,14 @@ export async function renderProfile(root) {
       <div class="list" style="margin-top:14px">
         <button class="item" id="p-del"><span class="ic" style="background:#ff3b30">${I.trash(18)}</span><div class="grow"><div class="t" style="color:var(--red)">${listTickets().length > 1 ? "Dieses Ticket löschen" : "Alle Daten löschen"}</div><div class="s">Profil und Besuche von ${esc(u.first_name)} von diesem Gerät entfernen</div></div></button>
       </div>
+    </div>
+    ${feedbackSection()}
+    <div>
       <p class="tiny muted center" style="margin-top:18px">FreizeitTracker · Datenquelle: freizeitticket.at und offizielle Websites der Partnerbetriebe.<br>Unabhängiges Projekt – keine Gewähr für Preisangaben.</p></div>
   </div>`;
 
   const reload = async () => { await refreshUser(); renderProfile(root); };
+  bindFeedback(root);
   root.querySelector("#p-form").onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -231,4 +235,41 @@ export async function renderReview(root) {
     root.querySelector("#rv-body").onclick = (e) => { const b = e.target.closest("[data-fid]"); if (b) openFacility(+b.dataset.fid); };
   };
   try { await load(); } catch (e) { root.querySelector("#rv-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// ------------------------------------------------------------ Feedback (anonym an den Entwickler)
+const FB_KINDS = [["idee", "💡 Idee"], ["fehler", "🐞 Fehler"], ["preis", "💶 Preis falsch"], ["sonstiges", "💬 Sonstiges"]];
+function feedbackSection() {
+  return `<div class="section" id="fb"><div class="section-head"><h2>Feedback</h2></div>
+    <div class="card" id="fb-card"><p class="small muted" style="margin:0 0 12px">Idee, Fehler oder ein falscher Preis? Schreib es hier – das hilft, die App besser zu machen.</p>
+      <div class="chips" style="margin:0 0 12px;padding:0;flex-wrap:wrap">${FB_KINDS.map(([k, l], i) => `<button class="chip ${i === 0 ? "on" : ""}" data-fbk="${k}">${l}</button>`).join("")}</div>
+      <textarea class="input" id="fb-text" maxlength="500" rows="4" placeholder="Was soll ich wissen? Bei Preisen bitte den Ort dazuschreiben."></textarea>
+      <div class="row between" style="margin-top:10px;gap:12px"><span class="tiny muted" id="fb-count">0 / 500</span><button class="btn primary small" id="fb-send" disabled>Senden</button></div>
+      <div class="tiny muted" style="margin-top:10px">Wird anonym gesendet, ohne Name. Bitte keine persönlichen Daten hineinschreiben. Antworten ist leider nicht möglich.</div></div></div>`;
+}
+function bindFeedback(root) {
+  const card = root.querySelector("#fb-card");
+  if (!card) return;
+  let kind = FB_KINDS[0][0];
+  const ta = card.querySelector("#fb-text"), btn = card.querySelector("#fb-send"), cnt = card.querySelector("#fb-count");
+  card.querySelectorAll("[data-fbk]").forEach((b) => (b.onclick = () => {
+    kind = b.dataset.fbk;
+    card.querySelectorAll("[data-fbk]").forEach((x) => x.classList.toggle("on", x === b));
+  }));
+  ta.oninput = () => { const n = ta.value.trim().length; cnt.textContent = `${ta.value.length} / 500`; btn.disabled = n < 3; };
+  btn.onclick = async () => {
+    const text = ta.value.trim();
+    if (text.length < 3) return;
+    const today = todayISO(), sent = store.get("fb-sent", []).filter((d) => d === today);
+    if (sent.length >= 5) return toast("Danke! Für heute ist das Limit erreicht – morgen geht wieder.");
+    if (!feedbackAvailable()) return toast("Testmodus: auf diesem Gerät wird nichts gesendet");
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spin" style="border-top-color:#fff"></span>`;
+    const ok = await sendFeedback(kind, text);
+    if (!ok) { btn.disabled = false; btn.textContent = "Senden"; return toast("Senden hat nicht geklappt – bist du online?"); }
+    store.set("fb-sent", [...sent, today]);
+    card.innerHTML = `<div class="center" style="padding:14px 0"><div style="font-size:34px">🙌</div><div style="font-weight:800;font-size:18px;margin-top:6px">Danke für dein Feedback!</div>
+      <div class="small muted" style="margin-top:4px">Es ist angekommen.</div><button class="link-btn" id="fb-more" style="margin-top:10px">Noch etwas schreiben</button></div>`;
+    card.querySelector("#fb-more").onclick = () => { root.querySelector("#fb").outerHTML = feedbackSection(); bindFeedback(root); };
+  };
 }

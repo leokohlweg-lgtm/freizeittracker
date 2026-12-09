@@ -57,3 +57,22 @@ export function reportTickets(tickets) {
   store.set("reported-tickets", seen);
   store.set("reported-ticket-no", n);
 }
+
+// Feedback aus dem Profil: geht anonym an GoatCounter und erscheint im Entwickler-Dashboard.
+// Eigener Pfad je Nachricht (feedback/<art>/<zufall>), der Text steht im Titel.
+// Wird auch bei ausgeschalteter Statistik gesendet, weil der Nutzer es ausdrücklich abschickt.
+export function feedbackAvailable() { return !!GOATCOUNTER_CODE && !isDev; }
+export function sendFeedback(kind, text) {
+  return new Promise((resolve) => {
+    if (!feedbackAvailable()) return resolve(false);
+    if (!navigator.onLine) return resolve(false);
+    const id = Math.random().toString(36).slice(2, 10);
+    const q = new URLSearchParams({ p: `feedback/${kind}/${id}`, t: String(text).slice(0, 500), e: "true", rnd: id });
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    const t = setTimeout(() => resolve(false), 12000);
+    img.onload = () => { clearTimeout(t); resolve(true); };
+    img.onerror = () => { clearTimeout(t); resolve(false); };
+    img.src = `https://${GOATCOUNTER_CODE}.goatcounter.com/count?${q}`;
+  });
+}

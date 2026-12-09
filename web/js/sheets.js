@@ -140,7 +140,8 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
   const isBonus = facility.kind === "bonus";
   const sheet = openSheet(`<div class="center" style="padding:40px"><span class="spin"></span></div>`);
 
-  const loadQuote = async () => {
+  // soft = beim Tippen: nur Zahlen aktualisieren, Eingabefelder (und Tastatur) bleiben stehen
+  const loadQuote = async (soft = false) => {
     st.loading = true;
     const p = new URLSearchParams({ date: st.date });
     if (st.ticket_type) p.set("ticket_type", st.ticket_type);
@@ -157,11 +158,11 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
       toast(e.message);
     }
     st.loading = false;
-    render();
+    soft === true ? softUpdate() : render();
   };
-  const reload = debounce(loadQuote, 250);
+  const reload = debounce(() => loadQuote(true), 250);
 
-  const render = () => {
+  const html = () => {
     const q = st.q;
     const rules = q?.special_rules || {};
     const badges = (isBonus ? `<span class="badge purple">Bonuspartner${facility.discount_label ? " · " + esc(facility.discount_label) : ""}</span>` : `<span class="badge green">Im Freizeitticket inkludiert</span>`)
@@ -170,11 +171,13 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
     const types = q?.ticket_types || [];
     let priceHtml = "";
     if (!q) priceHtml = `<div class="price-card"><div class="center muted">Preis konnte nicht geladen werden.</div></div>`;
-    else if (q.status === "unavailable" && (st.regular == null || st.regular === "")) {
+    else if ((q.status === "unavailable" && (st.regular == null || st.regular === "")) || st.manualCard) {
+      st.manualCard = true;   // Eingabekarte bleibt, auch wenn schon ein Preis eingetippt ist
       priceHtml = `<div class="price-card">
         <div class="row" style="gap:8px;margin-bottom:6px">${I.info(18)}<b>Kein regulärer Preis verfügbar</b></div>
         <p class="small muted" style="margin:0 0 12px">Für diese Einrichtung wurde noch kein offizieller Preis gefunden. Trage ein, was du ohne Freizeitticket bezahlt hättest – es werden niemals Preise geschätzt.</p>
-        <label class="field"><span>Regulärer Preis</span><div class="input-group"><input class="input num" id="v-reg" inputmode="decimal" placeholder="z. B. 12,50"><span class="suffix">€</span></div></label>
+        <label class="field"><span>Regulärer Preis</span><div class="input-group"><input class="input num" id="v-reg" inputmode="decimal" placeholder="z. B. 12,50" value="${esc(st.regular ?? "")}"><span class="suffix">€</span></div></label>
+        <div class="line" data-soft="live" style="margin:-4px 0 12px"><span>Deine Ersparnis</span><b class="num">${q.saving != null && st.regular ? "+" + esc(fmtEUR(q.saving)) : "–"}</b></div>
         <label class="row small" style="gap:10px"><span class="toggle"><input type="checkbox" id="v-saveprice" ${st.savePrice ? "checked" : ""}><i></i></span>Preis für diese Einrichtung merken (für zukünftige Besuche)</label>
         ${q.warnings.filter((w) => !/Kein regulärer/.test(w)).map((w) => `<div class="warn">${I.warn()}<div>${esc(w)}</div></div>`).join("")}
       </div>`;
@@ -183,8 +186,8 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
       const sav = q.saving;
       priceHtml = `<div class="price-card">
         <div class="small muted" style="font-weight:600">Deine Ersparnis</div>
-        <div class="big-saving num">${sav == null ? "–" : "+" + esc(fmtEUR(sav))}</div>
-        <div style="margin-top:12px">
+        <div class="big-saving num" data-soft="big">${sav == null ? "–" : "+" + esc(fmtEUR(sav))}</div>
+        <div style="margin-top:12px" data-soft="lines">
           <div class="line"><span>Regulärer Preis</span><b>${esc(fmtEUR(q.regular_price))} <button class="link-btn" id="v-editprice" aria-label="Preis anpassen" style="margin-left:6px">${I.edit(15)}</button></b></div>
           ${isBonus ? `<div class="line"><span>Rabatt</span><b>${q.discount?.percent ? esc(q.discount.percent + " %") : q.discount?.amount ? esc(fmtEUR(q.discount.amount)) : esc(q.discount?.label || "–")}</b></div>
             <div class="line"><span>Du zahlst</span><b>${q.paid_price == null ? "–" : esc(fmtEUR(q.paid_price))}</b></div>`
@@ -194,7 +197,7 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
           <label class="field" style="margin:0"><span>Regulärer Preis anpassen</span><div class="input-group"><input class="input num" id="v-reg" inputmode="decimal" value="${st.regular ?? q.regular_price ?? ""}"><span class="suffix">€</span></div></label>
           ${isBonus ? `<label class="field" style="margin:0"><span>Tatsächliche Ersparnis</span><div class="input-group"><input class="input num" id="v-sav" inputmode="decimal" value="${st.saving ?? sav ?? ""}" placeholder="z. B. 6,00"><span class="suffix">€</span></div></label>` : ""}
           ${st.regular != null ? `<button class="link-btn" id="v-resetprice">Automatischen Preis verwenden</button>` : ""}</div>` : ""}
-        <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:6px">${t ? STATUS_BADGE[t.status] || "" : q.status === "manual" ? `<span class="badge gray">Manuell</span>` : ""}
+        <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:6px">${t ? (t.status === "verified" && !t.user_verified ? `<span class="badge green">${I.check(11)} Von Hand geprüft</span>` : STATUS_BADGE[t.status] || "") : q.status === "manual" ? `<span class="badge gray">Manuell</span>` : ""}
           ${q.status === "uncertain" ? `<span class="badge amber">Bitte prüfen</span>` : ""}${q.possibly_outdated ? `<span class="badge amber">Möglicherweise veraltet</span>` : ""}</div>
         ${t ? `<div class="small" style="margin-top:8px"><b>${esc(t.label)}</b></div>` : ""}
         ${q.warnings.map((w) => `<div class="warn">${I.warn()}<div>${esc(w)}</div></div>`).join("")}
@@ -208,7 +211,7 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
       </div>`;
     }
     const canSave = q && (q.saving != null || (st.regular != null && st.regular !== "")) && !st.busy;
-    sheet.set(`
+    return `
       <div class="sheet-title">${catIcon(facility.category, 52)}<div class="grow"><h2>${esc(facility.name)}</h2>
         <div class="small muted">${esc(facility.category_label || cat(facility.category).l)}${facility.town ? " · " + esc(facility.town) : ""}</div>
         <div style="margin-top:6px">${badges}</div></div>
@@ -226,8 +229,16 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
       <button class="btn primary block" id="v-save" ${canSave ? "" : "disabled"}>${st.busy ? `<span class="spin" style="border-top-color:#fff"></span>` : visit ? "Änderungen speichern" : `Besuch speichern${q?.saving != null ? " · +" + esc(fmtEUR(q.saving)) : ""}`}</button>
       <div class="row" style="justify-content:center;gap:22px;margin-top:14px">
         <button class="link-btn" id="v-info">Details & Preise</button>
-        ${visit ? `<button class="link-btn" id="v-del" style="color:var(--red)">Besuch löschen</button>` : ""}</div>`);
-    bind();
+        ${visit ? `<button class="link-btn" id="v-del" style="color:var(--red)">Besuch löschen</button>` : ""}</div>`;
+  };
+  const render = () => { sheet.set(html()); bind(); };
+  const softUpdate = () => {
+    const b = sheet.body, tmp = document.createElement("div");
+    tmp.innerHTML = html();
+    b.querySelectorAll("[data-soft]").forEach((el) => { const n = tmp.querySelector(`[data-soft="${el.dataset.soft}"]`); if (n) el.replaceWith(n); });
+    const os = b.querySelector("#v-save"), ns = tmp.querySelector("#v-save");
+    if (os && ns) { os.replaceWith(ns); ns.onclick = save; }
+    const ep = b.querySelector("#v-editprice"); if (ep) ep.onclick = () => { st.editPrice = !st.editPrice; render(); };
   };
 
   const bind = () => {
@@ -243,14 +254,14 @@ export function openVisitSheet({ facility, visit = null, date = null, onDone = n
     const ep = b.querySelector("#v-editprice"); if (ep) ep.onclick = () => { st.editPrice = !st.editPrice; render(); };
     const rp = b.querySelector("#v-resetprice"); if (rp) rp.onclick = () => { st.regular = null; st.saving = null; st.editPrice = false; loadQuote(); };
     const reg = b.querySelector("#v-reg");
-    if (reg) reg.oninput = () => { st.regular = reg.value.replace(",", ".").trim() || null; updateSaveState(); reload(); };
-    const sv = b.querySelector("#v-sav"); if (sv) sv.oninput = () => { st.saving = sv.value.replace(",", ".").trim() || null; reload(); };
+    if (reg) reg.oninput = () => { st.regular = reg.value.replace(",", ".").trim() || null; if (!st.manualCard) st.editPrice = true; updateSaveState(); reload(); };
+    const sv = b.querySelector("#v-sav"); if (sv) sv.oninput = () => { st.saving = sv.value.replace(",", ".").trim() || null; st.editPrice = true; reload(); };
     const sp = b.querySelector("#v-saveprice"); if (sp) sp.onchange = () => (st.savePrice = sp.checked);
     const pa = b.querySelector("#v-partial"); if (pa) pa.onchange = () => { st.share = pa.checked ? 0.5 : 1; loadQuote(); };
     const sh = b.querySelector("#v-share"); if (sh) sh.oninput = () => { const v = Math.max(0, Math.min(100, +sh.value || 0)); st.share = v / 100; reload(); };
     b.querySelector("#v-note").oninput = (e) => (st.note = e.target.value);
     b.querySelector("#v-save").onclick = save;
-    b.querySelector("#v-info").onclick = () => openFacility(facility.id);
+    b.querySelector("#v-info").onclick = () => openFacility(facility.id, { onChange: () => { st.tariff_id = null; loadQuote(); } });
     const del = b.querySelector("#v-del");
     if (del) del.onclick = async () => {
       if (!(await confirmDlg("Besuch löschen?", `${facility.name} am ${fmtDate(visit.visit_date)} wird entfernt.`, "Löschen", true))) return;
@@ -324,11 +335,13 @@ function ageText(t) {
   return "";
 }
 
-export async function openFacility(id) {
+export async function openFacility(id, { onChange } = {}) {
   const sheet = openSheet(`<div class="center" style="padding:40px"><span class="spin"></span></div>`);
-  let f;
+  let f, flash = null;
   const load = async () => { f = await api(`/api/facilities/${id}`); render(); };
+  const changed = () => { invalidate(); onChange && onChange(); };
   const render = () => {
+    const keepScroll = sheet.body.scrollTop;
     const groups = {};
     f.tariffs.forEach((t) => (groups[t.ticket_type] = groups[t.ticket_type] || []).push(t));
     const tt = Object.keys(groups).sort((a, b) => TT_ORDER.indexOf(a) - TT_ORDER.indexOf(b));
@@ -354,9 +367,10 @@ export async function openFacility(id) {
         ${rules.valid_from ? `<p class="small" style="margin:8px 0 0">Aktionszeitraum: ${esc(fmtDate(rules.valid_from))} – ${esc(fmtDate(rules.valid_to))}${rules.approximate_dates ? " (ca.)" : ""}</p>` : ""}
         ${rules.code ? `<p class="small" style="margin:8px 0 0">Code: <b>${esc(rules.code)}</b></p>` : ""}</div>` : ""}
       <div class="card"><div class="row between" style="margin-bottom:10px"><h3 style="margin:0;font-size:17px">Reguläre Preise</h3><span class="badge ${statusTxt[0]}">${esc(statusTxt[1])}</span></div>
+        ${f.tariffs.some((t) => t.status === "auto") ? `<div class="tiny muted" style="margin:-2px 0 6px">Stimmt ein automatisch gefundener Preis? <b>✓ Bestätigen</b>: wird ab jetzt bevorzugt für deine Ersparnis verwendet. <b>✕ Verwerfen</b>: falscher Preis, wird nicht mehr verwendet.</div>` : ""}
         ${tt.length ? tt.map((k) => `<div class="small muted" style="font-weight:700;margin:12px 0 2px;text-transform:uppercase;letter-spacing:.05em">${esc(S.ticketTypes[k] || k)}</div>
-          <table class="tariffs">${groups[k].map((t) => `<tr><td><div>${esc(t.label)}</div><div class="tiny muted">${esc(AGE_LABEL[t.age_group] || t.age_group)}${ageText(t) ? " · " + esc(ageText(t)) : ""}${t.day_type !== "alle" ? " · " + esc(t.day_type) : ""}${t.season_type !== "alle" ? " · " + (t.season_type === "haupt" ? "Hauptsaison" : "Nebensaison") : ""}
-            · ${t.status === "verified" ? "bestätigt" : t.status === "user" ? "ergänzt" : `automatisch (${Math.round((t.confidence || 0) * 100)} %)`}${t.outdated ? " · <span style='color:var(--amber)'>veraltet?</span>" : ""}
+          <table class="tariffs">${groups[k].map((t) => `<tr data-row="${t.id}" class="${flash === t.id ? "flash" : ""}"><td><div>${esc(t.label)}</div><div class="tiny muted">${esc(AGE_LABEL[t.age_group] || t.age_group)}${ageText(t) ? " · " + esc(ageText(t)) : ""}${t.day_type !== "alle" ? " · " + esc(t.day_type) : ""}${t.season_type !== "alle" ? " · " + (t.season_type === "haupt" ? "Hauptsaison" : "Nebensaison") : ""}
+            ${t.status === "verified" ? ` <span class="badge green">✓ ${t.user_verified ? "von dir bestätigt" : "von Hand geprüft"}</span>` : t.status === "user" ? ` <span class="badge blue">von dir ergänzt</span>` : `· automatisch gefunden (${Math.round((t.confidence || 0) * 100)} % sicher)`}${t.outdated ? " · <span style='color:var(--amber)'>veraltet?</span>" : ""}
             ${t.source_url ? ` · <a href="${esc(t.source_url)}" target="_blank" rel="noopener noreferrer">Quelle</a>` : ""}</div>
             ${t.note ? `<div class="tiny" style="color:var(--amber)">${esc(t.note)}</div>` : ""}
             ${t.status === "auto" ? `<div class="row" style="gap:14px;margin-top:4px"><button class="link-btn tiny" data-verify="${t.id}">✓ Bestätigen</button><button class="link-btn tiny" style="color:var(--red)" data-reject="${t.id}">✕ Verwerfen</button></div>` : ""}</td>
@@ -378,6 +392,8 @@ export async function openFacility(id) {
         <dt>Aktualisiert</dt><dd>${esc(fmtDate((f.last_seen || f.updated_at || "").slice(0, 10)))}</dd></dl>
         ${f.description ? `<p class="small muted" style="margin:14px 0 0;white-space:pre-line">${esc(f.description)}</p>` : ""}</div>`);
     const b = sheet.body;
+    b.scrollTop = keepScroll;
+    flash = null;
     b.querySelector("#f-close").onclick = () => sheet.close();
     b.querySelector("#f-add").onclick = () => { sheet.close(); openVisitSheet({ facility: f }); };
     b.querySelector("#f-fav").onclick = async () => { const r = await api(`/api/facilities/${f.id}/favorite`, { method: "POST" }); f.favorite = r.favorite; invalidate(); render(); toast(r.favorite ? "Zu Favoriten hinzugefügt" : "Aus Favoriten entfernt"); };
@@ -398,12 +414,20 @@ export async function openFacility(id) {
             label: b.querySelector("#np-label").value, ticket_type: b.querySelector("#np-tt").value, age_group: b.querySelector("#np-ag").value,
             age_min: b.querySelector("#np-amin").value, age_max: b.querySelector("#np-amax").value,
             price: b.querySelector("#np-price").value, source_url: b.querySelector("#np-src").value } });
-          toast("Preis gespeichert"); invalidate(); load();
+          toast("Preis gespeichert – wird ab jetzt für deine Ersparnis verwendet"); changed(); load();
         } catch (err) { toast(err.message); }
       };
     };
-    b.querySelectorAll("[data-verify]").forEach((x) => (x.onclick = async () => { await api(`/api/tariffs/${x.dataset.verify}/verify`, { method: "POST", body: {} }); toast("Preis bestätigt"); load(); }));
-    b.querySelectorAll("[data-reject]").forEach((x) => (x.onclick = async () => { await api(`/api/tariffs/${x.dataset.reject}`, { method: "DELETE", body: {} }); toast("Preis verworfen"); load(); }));
+    b.querySelectorAll("[data-verify]").forEach((x) => (x.onclick = async () => {
+      await api(`/api/tariffs/${x.dataset.verify}/verify`, { method: "POST", body: {} });
+      haptic(); flash = +x.dataset.verify;
+      toast("✓ Preis bestätigt – wird ab jetzt bevorzugt verwendet", 3200); changed(); load();
+    }));
+    b.querySelectorAll("[data-reject]").forEach((x) => (x.onclick = async () => {
+      if (!(await confirmDlg("Preis verwerfen?", "Dieser automatisch gefundene Preis wird für deine Ersparnis nicht mehr verwendet.", "Verwerfen", true))) return;
+      await api(`/api/tariffs/${x.dataset.reject}`, { method: "DELETE", body: {} });
+      toast("Preis verworfen – wird nicht mehr verwendet", 3200); changed(); load();
+    }));
   };
   try { await load(); } catch (e) { sheet.set(`<div class="empty">${esc(e.message)}</div>`); }
   return sheet;
