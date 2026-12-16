@@ -1,6 +1,6 @@
 // „App herunterladen“: FreizeitTracker auf den Startbildschirm holen
 // - Android / Chrome / Edge: echtes Installationsfenster des Browsers (beforeinstallprompt)
-// - iPhone / iPad: Apple erlaubt das nicht per Knopf → kurze Anleitung mit 3 Schritten
+// - iPhone / iPad: Apple erlaubt das nicht per Knopf → Anleitung mit Pfeil auf den echten Teilen-Knopf
 // - Browser ohne beides (z. B. Firefox, Instagram-Browser): passende Anleitung
 import { esc, openSheet, store, toast, haptic } from "./util.js";
 import { trackEvent } from "./analytics.js";
@@ -25,6 +25,9 @@ const IPAD = /iPad/.test(ua) || (navigator.platform === "MacIntel" && navigator.
 const ANDROID = /Android/.test(ua);
 const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Snapchat|musical_ly|TikTok|LinkedInApp|Line\//i.test(ua);
 const IOS_OTHER = IOS && /CriOS|FxiOS|EdgiOS/.test(ua);   // Chrome/Firefox/Edge auf dem iPhone
+// Safari-Version (ab iOS 26 meldet Safari die echte Version nur noch über „Version/26“)
+const SAFARI_V = +((ua.match(/Version\/(\d+)/) || ua.match(/OS (\d+)_/) || [])[1] || 0);
+const IOS26 = IOS && !IOS_OTHER && SAFARI_V >= 26;        // Teilen steckt hinter „•••“ unten rechts
 
 export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 export const canInstall = () => !isStandalone();
@@ -52,6 +55,72 @@ function dataNote(hasData) {
     zuerst unter <b>Profil → Sicherung exportieren</b> speichern und in der App mit <b>„Sicherung wiederherstellen“</b> holen.</div>`;
 }
 
+// ---------------------------------------------------------------- iPhone: Anleitung mit Pfeil
+// Nachbauten der echten iOS-Elemente, damit man weiß, wonach man sucht
+const mock = {
+  share: `<span class="ios-btn">${shareIc}</span>`,
+  dots: `<span class="ios-btn ios-dots">${moreIc}</span>`,
+  shareRow: `<span class="ios-row">Teilen <span class="ios-row-ic">${shareIc}</span></span>`,
+  home: `<span class="ios-row">Zum Home-Bildschirm <span class="ios-row-ic">${addIc}</span></span>`,
+  webapp: `<span class="ios-row">Als Web-App öffnen <span class="ios-toggle"></span></span>`,
+  add: `<span class="ios-add">Hinzufügen</span>`,
+};
+const cstep = (n, text, m, hi) => `<li class="coach-step${hi ? " hi" : ""}"><span class="inst-n">${n}</span><div><div>${text}</div>${m ? `<div class="coach-mock">${m}</div>` : ""}</div></li>`;
+
+function coachSteps() {
+  if (IOS_OTHER) return [
+    cstep(1, `Tippe oben rechts in der Adressleiste auf <b>Teilen</b>`, mock.share, true),
+    cstep(2, `Wähle <b>„Zum Home-Bildschirm“</b> <span class="tiny muted">(evtl. erst „Mehr“)</span>`, mock.home),
+    cstep(3, `Oben rechts auf <b>„Hinzufügen“</b> – fertig!`, mock.add),
+  ];
+  if (IPAD) return [
+    cstep(1, `Tippe oben rechts auf <b>Teilen</b> <span class="tiny muted">(oder erst auf •••)</span>`, mock.share, true),
+    cstep(2, `Wähle <b>„Zum Home-Bildschirm“</b>`, mock.home),
+    cstep(3, `Oben rechts auf <b>„Hinzufügen“</b> – fertig!`, mock.add),
+  ];
+  if (IOS26) return [
+    cstep(1, `Tippe ganz unten rechts auf <b>•••</b>`, mock.dots, true),
+    cstep(2, `Dann auf <b>„Teilen“</b>`, mock.shareRow),
+    cstep(3, `Nach unten wischen, <b>„Zum Home-Bildschirm“</b> wählen <span class="tiny muted">(evtl. erst „Mehr“)</span>`, mock.home),
+    cstep(4, `„Als Web-App öffnen“ eingeschaltet lassen und <b>„Hinzufügen“</b> tippen`, mock.webapp + mock.add),
+  ];
+  return [
+    cstep(1, `Tippe unten in der Mitte auf <b>Teilen</b>`, mock.share, true),
+    cstep(2, `Etwas nach unten wischen und <b>„Zum Home-Bildschirm“</b> wählen`, mock.home),
+    cstep(3, `Oben rechts auf <b>„Hinzufügen“</b> – fertig!`, mock.add),
+  ];
+}
+
+function openCoach(hasData) {
+  const pos = IOS_OTHER || IPAD ? "top-right" : IOS26 ? "bottom-right" : "bottom-center";
+  const n = IOS26 ? 4 : 3;
+  const el = document.createElement("div");
+  el.className = `inst-coach ${pos}`;
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "So kommt die App auf den Home-Bildschirm");
+  el.innerHTML = `
+    <div class="coach-card">
+      <button class="coach-x" aria-label="Schließen">✕</button>
+      ${head("In " + n + " Tipps zur App", "Apple erlaubt das nur über Safaris Teilen-Menü. Der Pfeil zeigt, wo es losgeht.")}
+      <ol class="coach-steps">${coachSteps().join("")}</ol>
+      ${dataNote(hasData)}
+      <button class="btn primary block coach-ok">Erledigt</button>
+    </div>
+    <div class="coach-pointer" aria-hidden="true"><span>Hier tippen</span>
+      <svg width="34" height="44" viewBox="0 0 34 44" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3v36M5 27l12 12 12-12"/></svg></div>`;
+  document.getElementById("overlays").append(el);
+  requestAnimationFrame(() => el.classList.add("open"));
+  const close = (done) => {
+    if (done) store.set("install-done", true);
+    el.classList.remove("open");
+    setTimeout(() => el.remove(), 250);
+  };
+  el.querySelector(".coach-ok").onclick = () => close(true);
+  el.querySelector(".coach-x").onclick = () => close(false);
+  trackEvent("ios-anleitung", IOS_OTHER ? "anderer-browser" : IPAD ? "ipad" : IOS26 ? "ios26" : "ios");
+  return el;
+}
+
 // ---------------------------------------------------------------- Anleitungen
 function guideHTML(hasData) {
   if (IN_APP) {
@@ -60,16 +129,6 @@ function guideHTML(hasData) {
       + step(2, shareIc, `Wähle <b>„Im Browser öffnen“</b> (${IOS ? "Safari" : "Chrome"})`)
       + step(3, addIc, `Dort erscheint <b>„App herunterladen“</b> wieder`)
       + `<button class="btn block" id="inst-copy" style="margin-top:14px">Link kopieren</button>`;
-  }
-  if (IOS) {
-    const where = IOS_OTHER ? "oben in der Adressleiste" : IPAD ? "oben rechts" : "unten in der Leiste";
-    return head("Auf den Home-Bildschirm", "Apple erlaubt das nur über das Teilen-Menü – dauert 10 Sekunden.")
-      + step(1, shareIc, `Tippe ${where} auf <b>Teilen</b>${IOS_OTHER ? "" : `<div class="tiny muted">Neuere iPhones: zuerst auf <b>•••</b> tippen, dann <b>Teilen</b></div>`}`)
-      + step(2, addIc, `Wähle <b>„Zum Home-Bildschirm“</b><div class="tiny muted">Falls nicht sichtbar: im Menü nach unten wischen bzw. „Mehr“</div>`)
-      + step(3, `<b style="font-size:13px">Hinzu&shy;fügen</b>`, `Tippe oben rechts auf <b>„Hinzufügen“</b> – fertig!`)
-      + dataNote(hasData)
-      + `<button class="btn primary block" id="inst-ok" style="margin-top:16px">Verstanden</button>`
-      + (!IOS_OTHER && !IPAD ? `<div class="inst-arrow" aria-hidden="true">↓</div>` : "");
   }
   return head("Als App installieren", "In deinem Browser geht es über das Menü:")
     + step(1, dotsIc, `Tippe auf <b>⋮</b> bzw. <b>☰</b> (Menü des Browsers)`)
@@ -102,6 +161,11 @@ async function install(sheet, hasData) {
       const choice = await ev.userChoice;
       if (choice?.outcome === "accepted") toast("App wird installiert – gleich auf deinem Startbildschirm 🎉", 4000);
     } catch { /* Browser hat abgelehnt */ }
+    return;
+  }
+  if (IOS && !IN_APP) {
+    sheet.close();
+    openCoach(hasData);
     return;
   }
   showGuide(sheet, hasData);
